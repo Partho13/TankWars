@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Tank Wars 1990</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    position: fixed;
+    inset: 0;
+    background: #111;
+    color: #0f0;
+    font-family: 'Courier New', Courier, monospace;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  #hud {
+    flex-shrink: 0;
+    display: flex;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: #000;
+    border-bottom: 2px solid #444;
+    font-size: 13px;
+    font-weight: bold;
+  }
+  #game-container {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    width: 100%;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #controls {
+    flex-shrink: 0;
+    background: #1a1a1a;
+    border-top: 2px solid #444;
+    padding: 6px 8px;
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 6px;
+    align-items: center;
+  }
+  .ctrl-group {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: #222;
+    padding: 4px;
+    border: 1px solid #444;
+    border-radius: 4px;
+  }
+  .ctrl-label {
+    font-size: 11px;
+    color: #aaa;
+    margin-bottom: 3px;
+  }
+  .btn-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  button {
+    background: #333;
+    color: #fff;
+    border: 1px solid #666;
+    border-radius: 4px;
+    padding: 8px 14px;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: bold;
+    touch-action: manipulation;
+  }
+  button:active {
+    background: #666;
+  }
+  #fire-btn {
+    background: #b00;
+    border-color: #f44;
+    height: 100%;
+    padding: 0 18px;
+    font-size: 16px;
+    letter-spacing: 1px;
+  }
+  #fire-btn:active {
+    background: #f00;
+  }
+  #message {
+    position: absolute;
+    top: 30%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: rgba(0, 0, 0, 0.9);
+    border: 2px solid #0f0;
+    padding: 14px 20px;
+    text-align: center;
+    display: none;
+    z-index: 10;
+  }
+  #message button {
+    margin-top: 10px;
+    background: #080;
+    border-color: #0f0;
+  }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <span id="p1-hp" style="color:#4f4">YOU: 100%</span>
+  <span id="wind-txt" style="color:#ff0">WIND: 0</span>
+  <span id="cpu-hp" style="color:#f44">CPU: 100%</span>
+</div>
+
+<div id="game-container">
+  <canvas id="canvas"></canvas>
+  <div id="message">
+    <div id="msg-text" style="font-size: 18px; color: #fff;"></div>
+    <button onclick="initGame()">PLAY AGAIN</button>
+  </div>
+</div>
+
+<div id="controls">
+  <div class="ctrl-group">
+    <span class="ctrl-label">ANGLE: <span id="ang-val" style="color:#fff">45°</span></span>
+    <div class="btn-row">
+      <button onmousedown="startAdjust('angle', 1)" ontouchstart="startAdjust('angle', 1)" onmouseup="stopAdjust()" ontouchend="stopAdjust()">◀</button>
+      <button onmousedown="startAdjust('angle', -1)" ontouchstart="startAdjust('angle', -1)" onmouseup="stopAdjust()" ontouchend="stopAdjust()">▶</button>
+    </div>
+  </div>
+
+  <div class="ctrl-group">
+    <span class="ctrl-label">POWER: <span id="pwr-val" style="color:#fff">55</span></span>
+    <div class="btn-row">
+      <button onmousedown="startAdjust('power', -1)" ontouchstart="startAdjust('power', -1)" onmouseup="stopAdjust()" ontouchend="stopAdjust()">-</button>
+      <button onmousedown="startAdjust('power', 1)" ontouchstart="startAdjust('power', 1)" onmouseup="stopAdjust()" ontouchend="stopAdjust()">+</button>
+    </div>
+  </div>
+
+  <button id="fire-btn" onclick="playerFire()">FIRE!</button>
+</div>
+
+<script>
+const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById('canvas'));
+const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
+
+/** @typedef {{x: number, y: number, hp: number, angle: number, power: number, color: string, isCpu: boolean}} Tank */
+/** @typedef {{x: number, y: number, vx: number, vy: number, trail: Array<{x: number, y: number}>}} Projectile */
+/** @typedef {{x: number, y: number, r: number, maxR: number}} Explosion */
+
+let width = 0;
+let height = 0;
+/** @type {number[]} */
+let terrain = [];
+/** @type {Tank[]} */
+let tanks = [];
+/** @type {Projectile | null} */
+let projectile = null;
+/** @type {Explosion | null} */
+let explosion = null;
+let wind = 0;
+let turn = 0;
+let gameOver = false;
+/** @type {number | undefined} */
+let adjustTimer;
+
+function resize() {
+  const container = document.getElementById('game-container');
+  if (!container) return;
+  width = canvas.width = container.clientWidth;
+  height = canvas.height = container.clientHeight;
+}
+
+function generateTerrain() {
+  terrain = new Array(width);
+  let h = height * 0.65;
+  let slope = 0;
+  for (let x = 0; x < width; x++) {
+    slope += (Math.random() - 0.5) * 0.4;
+    slope = Math.max(-2.5, Math.min(2.5, slope));
+    h += slope;
+    if (h < height * 0.35) { h = height * 0.35; slope = 0.5; }
+    if (h > height * 0.88) { h = height * 0.88; slope = -0.5; }
+    terrain[x] = Math.floor(h);
+  }
+}
+
+/**
+ * @param {number} centerX
+ * @param {number} radius
+ */
+function flattenArea(centerX, radius) {
+  const baseH = terrain[centerX];
+  for (let x = Math.max(0, centerX - radius); x < Math.min(width, centerX + radius); x++) {
+    terrain[x] = baseH;
+  }
+}
+
+function initGame() {
+  resize();
+  const msgEl = document.getElementById('message');
+  if (msgEl) msgEl.style.display = 'none';
+  generateTerrain();
+
+  const p1X = Math.floor(width * 0.15);
+  const cpuX = Math.floor(width * 0.85);
+  flattenArea(p1X, 18);
+  flattenArea(cpuX, 18);
+
+  tanks = [
+    { x: p1X, y: terrain[p1X], hp: 100, angle: 45, power: 55, color: '#33ff33', isCpu: false },
+    { x: cpuX, y: terrain[cpuX], hp: 100, angle: 135, power: 55, color: '#ff3333', isCpu: true }
+  ];
+
+  projectile = null;
+  explosion = null;
+  turn = 0;
+  gameOver = false;
+  setNewWind();
+  updateUI();
+}
+
+function setNewWind() {
+  wind = Math.floor((Math.random() - 0.5) * 20);
+  const arrow = wind > 0 ? '→'.repeat(Math.ceil(wind / 3)) : wind < 0 ? '←'.repeat(Math.ceil(Math.abs(wind) / 3)) : '';
+  const windEl = document.getElementById('wind-txt');
+  if (windEl) windEl.innerText = `WIND: ${Math.abs(wind)} ${arrow}`;
+}
+
+function updateUI() {
+  const p1El = document.getElementById('p1-hp');
+  const cpuEl = document.getElementById('cpu-hp');
+  const angEl = document.getElementById('ang-val');
+  const pwrEl = document.getElementById('pwr-val');
+  if (p1El) p1El.innerText = `YOU: ${Math.max(0, tanks[0].hp)}%`;
+  if (cpuEl) cpuEl.innerText = `CPU: ${Math.max(0, tanks[1].hp)}%`;
+  if (angEl) angEl.innerText = `${tanks[0].angle}°`;
+  if (pwrEl) pwrEl.innerText = `${tanks[0].power}`;
+}
+
+/**
+ * @param {'angle' | 'power'} prop
+ * @param {number} delta
+ */
+function startAdjust(prop, delta) {
+  if (turn !== 0 || projectile || explosion || gameOver) return;
+  adjustValue(prop, delta);
+  clearInterval(adjustTimer);
+  adjustTimer = window.setInterval(() => adjustValue(prop, delta), 70);
+}
+
+function stopAdjust() {
+  clearInterval(adjustTimer);
+}
+
+/**
+ * @param {'angle' | 'power'} prop
+ * @param {number} delta
+ */
+function adjustValue(prop, delta) {
+  if (prop === 'angle') {
+    tanks[0].angle = Math.max(0, Math.min(180, tanks[0].angle + delta));
+  } else if (prop === 'power') {
+    tanks[0].power = Math.max(10, Math.min(100, tanks[0].power + delta));
+  }
+  updateUI();
+}
+
+function playerFire() {
+  if (turn !== 0 || projectile || explosion || gameOver) return;
+  fireTank(tanks[0]);
+}
+
+/**
+ * @param {Tank} tank
+ */
+function fireTank(tank) {
+  const rad = (tank.angle * Math.PI) / 180;
+  const speed = tank.power * 0.16;
+  projectile = {
+    x: tank.x + Math.cos(rad) * 14,
+    y: tank.y - 6 - Math.sin(rad) * 14,
+    vx: Math.cos(rad) * speed,
+    vy: -Math.sin(rad) * speed,
+    trail: []
+  };
+}
+
+function cpuTurn() {
+  if (gameOver) return;
+  const cpu = tanks[1];
+  const target = tanks[0];
+
+  const dist = cpu.x - target.x;
+  const angle = 115 + Math.floor(Math.random() * 25);
+  const rad = ((180 - angle) * Math.PI) / 180;
+  const g = 0.15;
+
+  const heightDiff = cpu.y - target.y;
+  let estSpeed = Math.sqrt((dist * g) / Math.sin(2 * rad));
+  estSpeed -= (wind * 0.08);
+  estSpeed += (heightDiff * 0.015);
+
+  const power = Math.round(estSpeed / 0.16) + Math.floor((Math.random() - 0.5) * 8);
+  cpu.angle = angle;
+  cpu.power = Math.max(20, Math.min(100, power));
+
+  setTimeout(() => fireTank(cpu), 600);
+}
+
+/**
+ * @param {number} ex
+ * @param {number} ey
+ */
+function triggerExplosion(ex, ey) {
+  const radius = 28;
+  explosion = { x: ex, y: ey, r: 2, maxR: radius };
+
+  for (let x = Math.max(0, Math.floor(ex - radius)); x < Math.min(width, Math.ceil(ex + radius)); x++) {
+    const dx = x - ex;
+    const dy = Math.sqrt(radius * radius - dx * dx);
+    const craterBottom = ey + dy;
+    if (terrain[x] < craterBottom) {
+      terrain[x] = Math.min(height - 5, Math.max(terrain[x], craterBottom));
+    }
+  }
+
+  tanks.forEach(t => {
+    const dist = Math.hypot(t.x - ex, (t.y - 5) - ey);
+    if (dist < radius + 12) {
+      const dmg = Math.round((1 - dist / (radius + 12)) * 55);
+      t.hp = Math.max(0, t.hp - dmg);
+    }
+  });
+
+  updateUI();
+}
+
+function checkGameOver() {
+  if (tanks[0].hp <= 0 || tanks[1].hp <= 0) {
+    gameOver = true;
+    const msg = document.getElementById('msg-text');
+    const msgBox = document.getElementById('message');
+    if (msg) {
+      if (tanks[0].hp <= 0 && tanks[1].hp <= 0) {
+        msg.innerText = "MUTUAL DESTRUCTION!";
+      } else if (tanks[0].hp <= 0) {
+        msg.innerText = "CPU WINS!";
+        msg.style.color = "#f44";
+      } else {
+        msg.innerText = "VICTORY!";
+        msg.style.color = "#4f4";
+      }
+    }
+    if (msgBox) msgBox.style.display = 'block';
+    return true;
+  }
+  return false;
+}
+
+function update() {
+  tanks.forEach(t => {
+    const groundY = terrain[Math.floor(t.x)];
+    if (t.y < groundY) {
+      t.y = Math.min(groundY, t.y + 2);
+    }
+  });
+
+  if (projectile) {
+    projectile.trail.push({ x: projectile.x, y: projectile.y });
+    if (projectile.trail.length > 25) projectile.trail.shift();
+
+    projectile.vx += wind * 0.0008;
+    projectile.vy += 0.15;
+    projectile.x += projectile.vx;
+    projectile.y += projectile.vy;
+
+    if (projectile.x < 0 || projectile.x >= width) {
+      projectile = null;
+      nextTurn();
+      return;
+    }
+
+    const px = Math.floor(projectile.x);
+    let hit = false;
+    tanks.forEach(t => {
+      if (projectile && Math.hypot(t.x - projectile.x, (t.y - 5) - projectile.y) < 12) hit = true;
+    });
+
+    if (hit || (px >= 0 && px < width && projectile.y >= terrain[px])) {
+      triggerExplosion(projectile.x, projectile.y);
+      projectile = null;
+    }
+  }
+
+  if (explosion) {
+    explosion.r += 2.5;
+    if (explosion.r >= explosion.maxR) {
+      explosion = null;
+      if (!checkGameOver()) {
+        nextTurn();
+      }
+    }
+  }
+}
+
+function nextTurn() {
+  turn = turn === 0 ? 1 : 0;
+  setNewWind();
+  if (turn === 1) {
+    cpuTurn();
+  }
+}
+
+function draw() {
+  ctx.fillStyle = '#050518';
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.fillStyle = '#8b5a2b';
+  ctx.beginPath();
+  ctx.moveTo(0, height);
+  for (let x = 0; x < width; x++) {
+    ctx.lineTo(x, terrain[x]);
+  }
+  ctx.lineTo(width, height);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = '#3a8f3a';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let x = 0; x < width; x++) {
+    if (x === 0) ctx.moveTo(x, terrain[x]);
+    else ctx.lineTo(x, terrain[x]);
+  }
+  ctx.stroke();
+
+  tanks.forEach(t => {
+    if (t.hp <= 0) return;
+    ctx.save();
+    ctx.translate(t.x, t.y);
+
+    const rad = (t.angle * Math.PI) / 180;
+    ctx.strokeStyle = t.color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(Math.cos(rad) * 14, -6 - Math.sin(rad) * 14);
+    ctx.stroke();
+
+    ctx.fillStyle = t.color;
+    ctx.fillRect(-10, -6, 20, 6);
+    ctx.fillRect(-6, -10, 12, 4);
+    ctx.restore();
+  });
+
+  if (projectile) {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    projectile.trail.forEach((p, i) => {
+      if (i === 0) ctx.moveTo(p.x, p.y);
+      else ctx.lineTo(p.x, p.y);
+    });
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(projectile.x - 2, projectile.y - 2, 4, 4);
+  }
+
+  if (explosion) {
+    const colors = ['#fff', '#ff0', '#f80', '#f00'];
+    colors.forEach((c, idx) => {
+      if (!explosion) return;
+      const r = explosion.r * (1 - idx * 0.22);
+      if (r > 0) {
+        ctx.fillStyle = c;
+        ctx.beginPath();
+        ctx.arc(explosion.x, explosion.y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+  }
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+window.addEventListener('resize', initGame);
+initGame();
+loop();
+</script>
+</body>
+</html>
